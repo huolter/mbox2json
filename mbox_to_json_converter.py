@@ -1,4 +1,5 @@
 import mailbox
+from contextlib import closing
 import json
 import email
 from email.utils import parsedate_to_datetime
@@ -29,29 +30,46 @@ def extract_email_data(message: email.message.Message) -> Dict[str, Optional[str
     }
 
 def get_email_body(message: email.message.Message) -> str:
-    """Extract the plain text body from an email message."""
-    if message.is_multipart():
-        for part in message.walk():
-            if part.get_content_type() == "text/plain":
-                return part.get_payload(decode=True).decode(errors='replace')
-    return message.get_payload(decode=True).decode(errors='replace')
+    """Prefer plain text, falling back to HTML or an empty body."""
+    pending = [message]
+    html = None
+    while pending:
+        part = pending.pop()
+        if part.get_content_disposition() == "attachment":
+            continue
+        # Only descend into MIME containers, not attached message/rfc822 mail.
+        if part.get_content_maintype() == "multipart" and part.is_multipart():
+            pending.extend(reversed(part.get_payload()))
+        elif part.get_content_type() == "text/plain":
+            return decode_text(part)
+        elif part.get_content_type() == "text/html" and html is None:
+            html = part
+    return decode_text(html) if html is not None else ""
+
+
+def decode_text(part: email.message.Message) -> str:
+    payload = part.get_payload(decode=True) or b""
+    try:
+        return payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+    except (LookupError, UnicodeError):
+        return payload.decode("utf-8", errors="replace")
+
 
 def mbox_to_json(mbox_file: str, json_file: str) -> None:
     """Convert an mbox file to JSON format."""
     print(f"Converting {mbox_file} to JSON...")
-    mbox = mailbox.mbox(mbox_file)
-    total_emails = len(mbox)
     emails: List[Dict[str, Optional[str]]] = []
-    
     start_time = time.time()
-    for i, message in enumerate(mbox, 1):
-        if i % 100 == 0 or i == total_emails:
-            print(f"Processing email {i}/{total_emails} ({i/total_emails*100:.2f}%)")
-        try:
-            emails.append(extract_email_data(message))
-        except Exception as e:
-            print(f"Error processing email {i}: {str(e)}")
-    
+    with closing(mailbox.mbox(mbox_file)) as mbox:
+        total_emails = len(mbox)
+        for i, message in enumerate(mbox, 1):
+            if i % 100 == 0 or i == total_emails:
+                print(f"Processing email {i}/{total_emails} ({i/total_emails*100:.2f}%)")
+            try:
+                emails.append(extract_email_data(message))
+            except Exception as e:
+                print(f"Error processing email {i}: {str(e)}")
+
     print(f"Writing {len(emails)} emails to {json_file}...")
     with open(json_file, 'w', encoding='utf-8') as f:
         json.dump(emails, f, ensure_ascii=False, indent=2)
