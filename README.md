@@ -17,7 +17,7 @@ The resulting JSON file can be easily processed for various purposes, including:
 * Converts mbox files to JSON format
 * Extracts key email metadata (sender, recipient, subject, date)
 * Retrieves email body text
-* Handles multipart email messages
+* Prefers plain text and falls back to raw HTML. Messages without either body keep their metadata and an empty body. Parts marked as attachments are skipped.
 * Provides progress updates during conversion
 * Error handling for problematic emails
 * Command-line interface for easy use
